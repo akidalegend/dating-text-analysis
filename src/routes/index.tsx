@@ -1,4 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { useMutation } from "@tanstack/react-query";
+import { useServerFn } from "@tanstack/react-start";
 import { useEffect, useRef, useState } from "react";
 import { ChevronDown, Download, FileText, ImageUp, ScanLine, Sparkles, X } from "lucide-react";
 import { PolarAngleAxis, PolarGrid, Radar, RadarChart, ResponsiveContainer } from "recharts";
@@ -7,13 +9,14 @@ import { RoastCard } from "@/components/roast-card";
 import { cn } from "@/lib/utils";
 import { analyzeConversation, type Analysis } from "@/lib/analyze.functions";
 import { SAMPLE_PRESETS, renderPreset } from "@/lib/sample-screenshots";
+import { DAILY_ANALYSIS_STORAGE_KEY, hasUsedAnalysisToday, localDayKey } from "@/lib/daily-limit";
 
 export const Route = createFileRoute("/")({
   head: () => ({
     meta: [
-      { title: "Subtext Studio — Conversational Intelligence" },
+      { title: "BroCheck — Conversational Intelligence" },
       { name: "description", content: "Paste a chat or upload a screenshot to reveal interest, tone and hidden subtext." },
-      { property: "og:title", content: "Subtext Studio" },
+      { property: "og:title", content: "BroCheck" },
       { property: "og:description", content: "Reveal interest, tone and hidden subtext in any conversation." },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary_large_image" },
@@ -52,9 +55,35 @@ function Index() {
   const [progress, setProgress] = useState(0);
   const [result, setResult] = useState<Analysis | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [today, setToday] = useState<string | null>(null);
+  const [usedDay, setUsedDay] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const requestDayRef = useRef<string | null>(null);
+  const analyze = useServerFn(analyzeConversation);
+  const analysisMutation = useMutation({ mutationFn: analyze });
 
-  const canAnalyze = tab === "paste" ? text.trim().length > 0 : !!file;
+  const limitReady = today !== null;
+  const usedToday = hasUsedAnalysisToday(usedDay, today ?? "");
+  const hasInput = tab === "paste" ? text.trim().length > 0 : !!file;
+  const canAnalyze = limitReady && !usedToday && hasInput;
+
+  useEffect(() => {
+    try {
+      setUsedDay(localStorage.getItem(DAILY_ANALYSIS_STORAGE_KEY));
+    } catch {
+      // Storage can be unavailable in privacy-restricted browsers; the in-memory limit still applies.
+    }
+
+    let midnightTimer = 0;
+    const syncDay = () => {
+      const now = new Date();
+      setToday(localDayKey(now));
+      const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+      midnightTimer = window.setTimeout(syncDay, Math.max(1000, tomorrow.getTime() - now.getTime() + 50));
+    };
+    syncDay();
+    return () => window.clearTimeout(midnightTimer);
+  }, []);
 
   useEffect(() => {
     if (status !== "loading") return;
@@ -68,13 +97,21 @@ function Index() {
   }, [status]);
 
   const run = async () => {
+    if (!canAnalyze || !today || requestDayRef.current === today) return;
+    requestDayRef.current = today;
+    setUsedDay(today);
+    try {
+      localStorage.setItem(DAILY_ANALYSIS_STORAGE_KEY, today);
+    } catch {
+      // The ref and state still prevent another request from this open page.
+    }
     setError(null);
     setStatus("loading");
     try {
       const data = tab === "paste"
         ? { transcript: text }
         : { imageBase64: await fileToBase64(file!), mimeType: file!.type };
-      const r = await analyzeConversation({ data });
+      const r = await analysisMutation.mutateAsync({ data });
       setProgress(100);
       setResult(r);
       setStatus("done");
@@ -94,7 +131,7 @@ function Index() {
         <div className="mx-auto flex max-w-6xl items-center justify-between px-6 py-4">
           <div className="flex items-center gap-2.5">
             <div className="grid size-8 place-items-center rounded-lg bg-signal text-primary-foreground"><Sparkles className="size-4" /></div>
-            <span className="font-display text-lg font-semibold tracking-tight">Subtext Studio</span>
+            <span className="font-display text-lg font-semibold tracking-tight">BroCheck</span>
           </div>
           <span className="font-mono text-xs text-muted-foreground">v0.1 · beta</span>
         </div>
@@ -156,7 +193,7 @@ function Index() {
             <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-center">
               <button disabled={!canAnalyze || status === "loading"} onClick={run}
                 className="inline-flex items-center justify-center gap-2 rounded-xl bg-signal px-6 py-3 font-semibold text-primary-foreground transition hover:opacity-90 disabled:opacity-40">
-                <ScanLine className="size-4" />{status === "loading" ? "Analyzing…" : "Analyze Conversation"}
+                <ScanLine className="size-4" />{status === "loading" ? "Analyzing…" : usedToday ? "Analysis Used Today" : "Analyze Conversation"}
               </button>
               {status === "loading" && (
                 <div className="flex-1">
@@ -169,6 +206,9 @@ function Index() {
               )}
               {error && <p className="text-sm text-destructive">{error}</p>}
             </div>
+            <p className="mt-3 text-xs text-muted-foreground" aria-live="polite">
+              {!limitReady ? "Checking today’s availability…" : status === "loading" ? "Today’s analysis is in progress." : usedToday ? "You’ve used today’s analysis. Come back tomorrow." : "1 analysis available today."}
+            </p>
           </div>
         </section>
 

@@ -36,7 +36,7 @@ export async function drawRoast(canvas: HTMLCanvasElement, data: Analysis, forma
 
   ctx.font = `600 34px ${DISPLAY}`;
   ctx.fillStyle = color("foreground");
-  ctx.fillText("Subtext Studio", PAD, top + 28);
+  ctx.fillText("BroCheck", PAD, top + 28);
   ctx.textAlign = "right";
   ctx.fillStyle = color("muted-foreground");
   ctx.fillText("Roast my chat", W - PAD, top + 28);

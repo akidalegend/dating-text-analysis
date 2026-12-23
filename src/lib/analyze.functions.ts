@@ -25,7 +25,7 @@ type Input = { transcript?: string; imageBase64?: string; mimeType?: string };
 
 const MODEL = "gemini-3.5-flash-lite";
 
-const PROMPT = `You are Subtext Studio, an expert dating coach analyzing dating-app conversations from the perspective of the woman using the app ("the user"). The other person is "the counterpart".
+const PROMPT = `You are BroCheck, an expert dating coach analyzing dating-app conversations from the perspective of the woman using the app ("the user"). The other person is "the counterpart".
 
 Assess:
 - interestScore: how interested the counterpart is, 0-100.
