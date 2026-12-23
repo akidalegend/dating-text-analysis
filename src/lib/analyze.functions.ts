@@ -1,4 +1,7 @@
 import { createServerFn } from "@tanstack/react-start";
+import { removeName } from "./roast-text";
+
+export type ChatFlag = { type: "red" | "green"; label: string; evidence: string };
 
 export type Analysis = {
   interestScore: number;
@@ -14,6 +17,8 @@ export type Analysis = {
   counterpartName: string;
   flirtMeter: { score: number; verdict: string };
   replies: { playboy: string; loverBoy: string; neutral: string; breakUp: string };
+  flags: ChatFlag[];
+  roast: string;
 };
 
 type Input = { transcript?: string; imageBase64?: string; mimeType?: string };
@@ -35,11 +40,32 @@ Assess:
   - loverBoy: warm, romantic, openly affectionate.
   - neutral: friendly, balanced, low-pressure.
   - breakUp: polite, clear, ends things kindly.
+- flags: 2-6 red or green flags in how the counterpart communicates, most telling first. label is a 1-3 word pattern (e.g. "Dry replies", "Asks questions", "Deflects plans", "Breadcrumbing"); evidence is one short sentence pointing at what they wrote. Only include flags the messages support: a one-sided chat may have only red or only green ones. Describe behaviour, never diagnose a personality or condition.
+- roast: one brutally funny line, at most 20 words, about the texting dynamic, written to "you" (the user), for a card they will post publicly. Example of the style: "You're writing novellas, they're sending haikus." Do not reuse the example. Never include names, direct quotes, places or other identifying details, call the counterpart "they", and never joke about looks, identity, race, religion, gender, sexuality or health. Use "" if the chat contains threats, coercion, abuse or real distress.
 
 If given a screenshot, first read the chat header name, then the messages; bubbles on the right are the user, left are the counterpart. Be honest but constructive.
 
 Respond ONLY with JSON in exactly this shape:
-{"interestScore":number,"engagementImbalance":{"userEffortPct":number,"counterpartEffortPct":number,"summary":string},"toneRadar":{"playful":number,"distant":number,"flirty":number,"dry":number,"polite":number},"subtextBreakdown":[{"quote":string,"surfaceMeaning":string,"subtextMeaning":string,"actionableAdvice":string}],"counterpartName":string,"flirtMeter":{"score":number,"verdict":string},"lastMessage":string,"replies":{"playboy":string,"loverBoy":string,"neutral":string,"breakUp":string}}`;
+{"interestScore":number,"engagementImbalance":{"userEffortPct":number,"counterpartEffortPct":number,"summary":string},"toneRadar":{"playful":number,"distant":number,"flirty":number,"dry":number,"polite":number},"subtextBreakdown":[{"quote":string,"surfaceMeaning":string,"subtextMeaning":string,"actionableAdvice":string}],"counterpartName":string,"flirtMeter":{"score":number,"verdict":string},"lastMessage":string,"replies":{"playboy":string,"loverBoy":string,"neutral":string,"breakUp":string},"flags":[{"type":"red"|"green","label":string,"evidence":string}],"roast":string}`;
+
+const str = { type: "STRING" };
+const num = { type: "NUMBER" };
+const obj = (properties: Record<string, unknown>) => ({ type: "OBJECT", properties, required: Object.keys(properties) });
+const list = (items: unknown) => ({ type: "ARRAY", items });
+
+// Asking for JSON in the prompt alone sometimes returns malformed JSON; the schema constrains the output.
+const SCHEMA = obj({
+  interestScore: num,
+  engagementImbalance: obj({ userEffortPct: num, counterpartEffortPct: num, summary: str }),
+  toneRadar: obj({ playful: num, distant: num, flirty: num, dry: num, polite: num }),
+  subtextBreakdown: list(obj({ quote: str, surfaceMeaning: str, subtextMeaning: str, actionableAdvice: str })),
+  counterpartName: str,
+  flirtMeter: obj({ score: num, verdict: str }),
+  lastMessage: str,
+  replies: obj({ playboy: str, loverBoy: str, neutral: str, breakUp: str }),
+  flags: list(obj({ type: { type: "STRING", enum: ["red", "green"] }, label: str, evidence: str })),
+  roast: str,
+});
 
 const clamp = (n: unknown) => Math.max(0, Math.min(100, Math.round(Number(n) || 0)));
 
@@ -62,28 +88,44 @@ export const analyzeConversation = createServerFn({ method: "POST" })
           { inline_data: { mime_type: data.mimeType, data: data.imageBase64 } },
         ];
 
-    const res = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent?key=${apiKey}`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          contents: [{ parts }],
-          generationConfig: { response_mime_type: "application/json" },
-        }),
-      },
-    );
+    const ask = async () => {
+      const res = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent?key=${apiKey}`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            contents: [{ parts }],
+            generationConfig: { response_mime_type: "application/json", response_schema: SCHEMA },
+          }),
+        },
+      );
 
-    if (!res.ok) {
-      console.error("Gemini error", res.status, await res.text());
-      throw new Error(res.status === 429 ? "Rate limit reached, try again shortly." : "Analysis failed.");
+      if (!res.ok) {
+        console.error("Gemini error", res.status, await res.text());
+        if (res.status === 503) return "busy";
+        throw new Error(res.status === 429 ? "Rate limit reached, try again shortly." : "Analysis failed.");
+      }
+
+      const json = await res.json();
+      try {
+        return JSON.parse(json?.candidates?.[0]?.content?.parts?.[0]?.text ?? "");
+      } catch (e) {
+        console.error("Gemini returned unreadable JSON", json?.candidates?.[0]?.finishReason, e);
+        return null;
+      }
+    };
+
+    // Overload (503) and unreadable answers are usually gone on the next try.
+    let r = await ask();
+    for (const wait of [1000, 2500]) {
+      if (r && r !== "busy") break;
+      await new Promise((resolve) => setTimeout(resolve, wait));
+      r = await ask();
     }
+    if (r === "busy") throw new Error("The AI is very busy right now. Please try again in a minute.");
+    if (!r) throw new Error("The analysis came back incomplete. Please try again.");
 
-    const json = await res.json();
-    const text: string | undefined = json?.candidates?.[0]?.content?.parts?.[0]?.text;
-    if (!text) throw new Error("Empty response from model.");
-
-    const r = JSON.parse(text);
     return {
       interestScore: clamp(r.interestScore),
       engagementImbalance: {
@@ -115,5 +157,12 @@ export const analyzeConversation = createServerFn({ method: "POST" })
         neutral: String(r.replies?.neutral ?? ""),
         breakUp: String(r.replies?.breakUp ?? ""),
       },
+      flags: Array.isArray(r.flags)
+        ? r.flags
+            .filter((f: Partial<ChatFlag>) => (f?.type === "red" || f?.type === "green") && f.label)
+            .slice(0, 6)
+            .map((f: Partial<ChatFlag>) => ({ type: f.type, label: String(f.label), evidence: String(f.evidence ?? "") }))
+        : [],
+      roast: removeName(String(r.roast ?? ""), String(r.counterpartName ?? "")),
     };
   });

@@ -2,6 +2,8 @@ import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import { ChevronDown, Download, FileText, ImageUp, ScanLine, Sparkles, X } from "lucide-react";
 import { PolarAngleAxis, PolarGrid, Radar, RadarChart, ResponsiveContainer } from "recharts";
+import { FlagsBar } from "@/components/flags-bar";
+import { RoastCard } from "@/components/roast-card";
 import { cn } from "@/lib/utils";
 import { analyzeConversation, type Analysis } from "@/lib/analyze.functions";
 import { SAMPLE_PRESETS, renderPreset } from "@/lib/sample-screenshots";
@@ -179,6 +181,7 @@ function Index() {
           </div>
         )}
         <section className={cn("mt-4 grid gap-5 md:grid-cols-2 transition-opacity print:mt-0", !done && "mt-10 opacity-40 pointer-events-none")}>
+          <div className="md:col-span-2"><ResultCard title="Red & Green Flags" hint={result ? `${result.flags.filter((f) => f.type === "green").length} green · ${result.flags.filter((f) => f.type === "red").length} red` : "Patterns to notice"}><FlagsBar flags={result?.flags} /></ResultCard></div>
           <ResultCard title="Interest Score" hint="Their interest in you"><Gauge value={result?.interestScore ?? 0} /></ResultCard>
           <ResultCard title="Engagement Imbalance" hint="Share of effort"><Imbalance data={result?.engagementImbalance} name={result?.counterpartName} /></ResultCard>
           <ResultCard title="Tone Radar" hint="Their tone">
@@ -200,6 +203,7 @@ function Index() {
           <div className="md:col-span-2"><ResultCard title="Banter or Flirting?" hint={result?.counterpartName ? `Reading ${result.counterpartName}` : "Their intent"}><FlirtMeter data={result?.flirtMeter} /></ResultCard></div>
           <div className="md:col-span-2"><ResultCard title="Subtext Breakdown" hint={`${result?.subtextBreakdown.length ?? 0} signals`}><SubtextTable rows={result?.subtextBreakdown ?? []} /></ResultCard></div>
           <div className="md:col-span-2"><ResultCard title="Reply Advice" hint="Pick a persona"><Replies data={result} /></ResultCard></div>
+          <div className="md:col-span-2 print:hidden"><ResultCard title="Roast My Chat" hint="A card to share"><RoastCard data={result} /></ResultCard></div>
         </section>
       </main>
     </div>
